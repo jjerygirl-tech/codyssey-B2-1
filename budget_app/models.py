@@ -115,3 +115,10 @@ class RecurringRule:
 
     def row(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass
+class ImportResult:
+    imported: int
+    skipped: int
+    errors: list[str] = field(default_factory=list)

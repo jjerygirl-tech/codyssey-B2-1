@@ -1,13 +1,11 @@
 import argparse
-from collections.abc import Callable
 import csv
-from functools import wraps
 import os
 from pathlib import Path
 import sys
 import tempfile
-import time
 from typing import Any, NoReturn
+from .decorators import errors, timed
 from .formatter import (
     RECURRING_HEADERS,
     TRANSACTION_HEADERS,
@@ -23,34 +21,6 @@ from .service import Service
 class ArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         self.exit(2, f'[오류] {message}\n[힌트] -help로 사용법을 확인하세요.\n')
-
-
-def errors(fn: Callable[..., int]) -> Callable[..., int]:
-    @wraps(fn)
-    def wrapped(*args: Any, **kwargs: Any) -> int:
-        try:
-            return fn(*args, **kwargs)
-        except (ValueError, OSError, EOFError, KeyboardInterrupt, KeyError, TypeError, csv.Error) as exc:
-            print(
-                f'[오류] {exc or "입력이 중단되었습니다"}\n[힌트] 입력값, 파일 형식과 접근 권한을 확인하세요.',
-                file=sys.stderr,
-            )
-            return 1
-
-    return wrapped
-
-
-def timed(fn: Callable[..., int]) -> Callable[..., int]:
-    @wraps(fn)
-    def wrapped(*args: Any, **kwargs: Any) -> int:
-        started = time.perf_counter()
-        result = fn(*args, **kwargs)
-        if os.environ.get('BUDGET_TIMING') == '1':
-            elapsed_ms = (time.perf_counter() - started) * 1000
-            print(f'[시간] {elapsed_ms:.1f}ms', file=sys.stderr)
-        return result
-
-    return wrapped
 
 
 def parser() -> argparse.ArgumentParser:
@@ -105,6 +75,7 @@ def parser() -> argparse.ArgumentParser:
 
     q = command('import')
     option(q, 'from', required=True)
+    option(q, 'strict', action='store_true', help='오류 행이 하나라도 있으면 전체 롤백')
 
     q = command('export')
     option(q, 'out', required=True)
@@ -230,7 +201,12 @@ def main() -> int:
         print('[완료] ' + args['id'])
 
     elif cmd == 'import':
-        print(f'[완료] imported={service.import_csv(Path(args["from"]))}')
+        result = service.import_csv(Path(args['from']), strict=bool(args['strict']))
+        print(f'[완료] imported={result.imported}, skipped={result.skipped}')
+        if result.errors:
+            print('[건너뛴 행 목록]')
+            for message in result.errors:
+                print(f'- {message}')
 
     elif cmd == 'export':
         if not args['month'] and not (args['from'] and args['to']):

@@ -12,8 +12,9 @@ import sqlite3
 import tempfile
 from typing import Any
 import zipfile
+from .decorators import timed
 from .formatter import TRANSACTION_HEADERS, display_width, format_table, transaction_cells
-from .models import RecurringRule, Transaction, valid_date, valid_month
+from .models import ImportResult, RecurringRule, Transaction, valid_date, valid_month
 from .storage import Repository
 
 
@@ -191,6 +192,8 @@ class Service:
             print(f'예산: {budget}원 (사용률 {expense / budget * 100:.1f}%)')
             if expense > budget:
                 print('경고: 예산 초과')
+        else:
+            print('예산: 미설정')
         print(f'지출 TOP {top}')
         top_rows = [[str(rank), name, f'{amount:,}원'] for rank, (name, amount) in enumerate(expenses.most_common(top), 1)]
         if top_rows:
@@ -199,12 +202,15 @@ class Service:
         else:
             print('지출 내역 없음')
 
-    def import_csv(self, source: Path) -> int:
+    @timed
+    def import_csv(self, source: Path, strict: bool = False) -> ImportResult:
         categories = self.categories()
-        count = 0
+        imported = 0
+        skipped = 0
+        error_messages: list[str] = []
 
         def rows() -> Iterator[dict[str, Any]]:
-            nonlocal count
+            nonlocal imported, skipped
             yield from self.repo.read('transactions')
             with source.open(encoding='utf-8-sig', newline='') as stream:
                 reader = csv.DictReader(stream)
@@ -215,12 +221,16 @@ class Service:
                         if None in row or any(row.get(key) is None for key in ('date', 'type', 'category', 'amount')):
                             raise ValueError('열 수가 다릅니다')
                         yield Transaction.create(row, categories).row()
+                        imported += 1
                     except (ValueError, KeyError, TypeError) as exc:
-                        raise ValueError(f'CSV {number}행: {exc}') from exc
-                    count += 1
+                        message = f'CSV {number}행: {exc}'
+                        if strict:
+                            raise ValueError(message) from exc
+                        skipped += 1
+                        error_messages.append(message)
 
         self.repo.write('transactions', rows())
-        return count
+        return ImportResult(imported=imported, skipped=skipped, errors=error_messages)
 
     def add_recurring(self, fields: Mapping[str, Any]) -> str:
         rule = RecurringRule.create(fields, self.categories())
@@ -285,6 +295,7 @@ class Service:
             self.repo.write('recurring', iter(updated_rules))
         return created, skipped
 
+    @timed
     def backup(self, output_dir: Path | None = None) -> tuple[Path, int]:
         destination_dir = output_dir if output_dir is not None else (self.repo.directory / 'backups')
         destination_dir.mkdir(parents=True, exist_ok=True)
