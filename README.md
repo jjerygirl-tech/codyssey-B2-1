@@ -295,7 +295,7 @@ codyssey-B2-1/
 
 | 번호 | 보너스 항목 | 구현 여부 | 구현 위치 | 구현 내용 및 확인 방법 |
 | --- | --- | --- | --- | --- |
-| 1 | 백업 기능 (`backup`) | 완료 (`[x]`) | `budget_app/service.py`, `budget_app/__main__.py` | `python -m budget_app backup [-out-dir DIR]` 실행 시 `backup-YYYYMMDD-HHMMSS.zip` 타임스탬프 아카이브로 4개 JSONL 파일을 원자적 백업 (동일 초 연속 실행 시 접미사로 덮어쓰기 방지) |
+| 1 | 백업 기능 (`backup`) | 완료 (`[x]`) | `budget_app/service.py`, `budget_app/__main__.py` | `python -m budget_app backup [-out-dir DIR]` 실행 시 `backup-YYYYMMDD-HHMMSS.zip` 타임스탬프 아카이브로 4개 JSONL 파일을 원자적 백업 (같은 1초 안에 연속 실행해도 파일명 뒤에 `-1`, `-2` 같은 번호를 붙여 기존 백업을 덮어쓰지 않음) |
 | 2 | 반복 내역 기능 (`recurring`) | 완료 (`[x]`) | `budget_app/models.py`, `budget_app/service.py`, `budget_app/__main__.py` | `recurring add/list/remove/apply`로 반복 규칙을 `recurring.jsonl`에 저장하고 특정 월 거래 자동 생성 (2월 등 짧은 달 말일 보정 및 동일 월 중복 생성 방지 포함) |
 | 3 | 출력 포맷 테이블 정렬 | 완료 (`[x]`) | `budget_app/formatter.py` | 외부 라이브러리 없이 `unicodedata.east_asian_width()`로 한글(2칸)·영문/숫자(1칸) 폭을 계산해 `list`, `search`, `summary`, `budget list`, `recurring list` 표 열 정렬 |
 | 4 | 저장 원자성 강화 | 완료 (`[x]`) | `budget_app/storage.py`, `budget_app/service.py`, `budget_app/__main__.py` | `update`/`delete`를 포함한 모든 JSONL 쓰기·CSV 내보내기·ZIP 백업에 같은 디렉터리 임시 파일 생성 → `flush()` → `os.fsync()` → `os.replace()` 적용 (실패 시 원본 바이트 단위 보존) |
