@@ -9,6 +9,8 @@ Python 3.10 이상과 표준 라이브러리만으로 구현한 파일 기반 �
 이 과제는 터미널 기반 콘솔 프로그램입니다. 웹 배포 주소는 없으며, 로컬 터미널에서 직접 실행하여 결과를 확인합니다.
 
 - GitHub 저장소: [jjerygirl-tech/codyssey-B2-1](https://github.com/jjerygirl-tech/codyssey-B2-1)
+- 필수 과제: **10/10 구현 완료**
+- 보너스 과제: **4/4 전체 구현 완료** (백업 기능, 반복 내역 기능, 출력 포맷 테이블 정렬, 저장 원자성 강화 — 상세 내역은 [6-2. 보너스 과제 구현 여부](#6-2-보너스-과제-구현-여부-44-전체-완료) 참고)
 
 ### 1-1. 사전 준비 및 환경 설정
 
@@ -287,14 +289,25 @@ codyssey-B2-1/
 | 보너스 3 | 테이블 정렬 | 출력 전반 | 외부 라이브러리 없이 한글(2칸)·영문(1칸) 폭 보정 표 정렬 |
 | 보너스 4 | 저장 원자성 | 쓰기 전반 | 임시 파일 + `os.fsync()` + `os.replace()` 적용 |
 
-### 6-2. 고정된 동작 정책
+### 6-2. 보너스 과제 구현 여부 (4/4 전체 완료)
+
+보너스 과제 4개 항목을 **모두 구현하고 통합 테스트로 검증**했습니다.
+
+| 번호 | 보너스 항목 | 구현 여부 | 구현 위치 | 구현 내용 및 확인 방법 |
+| --- | --- | --- | --- | --- |
+| 1 | 백업 기능 (`backup`) | 완료 (`[x]`) | `budget_app/service.py`, `budget_app/__main__.py` | `python -m budget_app backup [-out-dir DIR]` 실행 시 `backup-YYYYMMDD-HHMMSS.zip` 타임스탬프 아카이브로 4개 JSONL 파일을 원자적 백업 (동일 초 연속 실행 시 접미사로 덮어쓰기 방지) |
+| 2 | 반복 내역 기능 (`recurring`) | 완료 (`[x]`) | `budget_app/models.py`, `budget_app/service.py`, `budget_app/__main__.py` | `recurring add/list/remove/apply`로 반복 규칙을 `recurring.jsonl`에 저장하고 특정 월 거래 자동 생성 (2월 등 짧은 달 말일 보정 및 동일 월 중복 생성 방지 포함) |
+| 3 | 출력 포맷 테이블 정렬 | 완료 (`[x]`) | `budget_app/formatter.py` | 외부 라이브러리 없이 `unicodedata.east_asian_width()`로 한글(2칸)·영문/숫자(1칸) 폭을 계산해 `list`, `search`, `summary`, `budget list`, `recurring list` 표 열 정렬 |
+| 4 | 저장 원자성 강화 | 완료 (`[x]`) | `budget_app/storage.py`, `budget_app/service.py`, `budget_app/__main__.py` | `update`/`delete`를 포함한 모든 JSONL 쓰기·CSV 내보내기·ZIP 백업에 같은 디렉터리 임시 파일 생성 → `flush()` → `os.fsync()` → `os.replace()` 적용 (실패 시 원본 바이트 단위 보존) |
+
+### 6-3. 고정된 동작 정책
 
 - **빈 카테고리 정책 (안 B)**: 초기 실행 시 카테고리가 비어 있으면 `add`와 `recurring add`를 프롬프트 입력 전에 즉시 차단하고 `category add`를 먼저 실행하도록 안내합니다.
 - **거래 수정 방식 (안 A 고정)**: `update`는 `-id`와 수정할 필드 옵션을 받는 옵션 방식으로 고정했습니다.
 - **정렬 기준**: `list`, `search`, `export`는 날짜(`YYYY-MM-DD`) 내림차순으로 정렬하며, 같은 날짜는 나중에 저장된 거래를 먼저 출력합니다.
 - **동시성 범위**: 단일 사용자 콘솔 실행을 기준으로 하며, 다중 프로세스 동시 쓰기 잠금(`flock`)과 전원 장애 시 디렉터리 메타데이터 동기화는 범위에서 제외했습니다.
 
-### 6-3. import / export CSV 스키마
+### 6-4. import / export CSV 스키마
 
 - 인코딩: UTF-8 (`import` 시 UTF-8 BOM 허용), 헤더 포함
 - 열 순서: `date,type,category,amount,memo,tags`
