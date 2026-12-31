@@ -4,7 +4,7 @@ Python 3.10 이상과 표준 라이브러리만으로 구현한 파일 기반 �
 
 ---
 
-## 1. 결과물 확인 및 터미널 실행 방법
+## 1. 프로그램 실행 및 확인 방법
 
 이 과제는 터미널 기반 콘솔 프로그램입니다. 웹 배포 주소는 없으며, 로컬 터미널에서 직접 실행하여 결과를 확인합니다.
 
@@ -23,7 +23,7 @@ cd codyssey-B2-1
 python --version
 ```
 
-### 1-2. 실행 진입점 구조
+### 1-2. 프로그램이 시작되는 위치
 
 터미널에서 `python -m budget_app <명령> [옵션]`을 실행하면 Python은 패키지 안의 `budget_app/__main__.py`를 시작 파일로 실행합니다.
 
@@ -65,7 +65,7 @@ python -m budget_app budget list
 python -m budget_app budget get -month 2024-01
 python -m budget_app summary -month 2024-01 -top 3
 
-# 7. CSV 내보내기 및 가져오기 (기본: 부분 성공 + 오류 행 목록 / -strict: 오류 시 전체 롤백)
+# 7. CSV 내보내기 및 가져오기 (기본: 오류 행만 건너뛰기 / -strict: 오류 시 전체 취소)
 python -m budget_app export -out export.csv -month 2024-01
 python -m budget_app export -out jan.csv -from 2024-01-01 -to 2024-01-31
 python -m budget_app import -from export.csv
@@ -86,7 +86,7 @@ python -m budget_app -data-dir ./other-data category list
 BUDGET_TIMING=1 python -m budget_app list -limit 5
 ```
 
-### 1-4. 종료 방법 및 종료 코드 (Exit Code)
+### 1-4. 종료 방법 및 실행 결과 코드 (종료 코드)
 
 - 각 서브커맨드는 요청된 작업을 마친 뒤 자동으로 종료합니다.
 - `add`, `category add`, `recurring add`의 대화형 입력 도중 중단하려면 `Ctrl+C`(또는 입력 종료 `Ctrl+D`/`Ctrl+Z`)를 입력합니다. `@errors` 데코레이터가 `HANDLED_ERRORS`(`ValueError`, `OSError`, `EOFError`, `KeyboardInterrupt`, `KeyError`, `TypeError`, `csv.Error`)를 잡아 스택트레이스 없이 `[오류] ...`와 `[힌트] ...`를 `stderr`로 출력하고 종료 코드 `1`로 종료합니다.
@@ -113,9 +113,9 @@ python -m unittest discover -s tests -v
 
 ### 2-2. 해결해야 하는 문제
 
-1. **데이터 영속성과 안전성**: 프로그램 종료 후에도 거래·카테고리·예산·반복 내역이 유지되어야 하며, 잘못된 입력이나 쓰기 도중 오류가 발생했을 때 기존 저장 파일이 깨지지 않아야 합니다.
-2. **메모리 효율성**: 거래 데이터가 크게 늘어나도 파일 전체를 한 번에 메모리에 적재하지 않고 스트리밍 방식으로 읽고 처리해야 합니다.
-3. **코드 유지보수성**: 입력 처리, 업무 규칙, 파일 입출력, 출력 서식, 공통 예외 처리가 한 파일에 뒤섞이지 않도록 계층과 관심사를 분리해야 합니다.
+1. **데이터 유지와 안전성**: 프로그램 종료 후에도 거래·카테고리·예산·반복 내역이 그대로 남아야 하며, 잘못된 입력이나 쓰기 도중 오류가 발생했을 때 기존 저장 파일이 깨지지 않아야 합니다.
+2. **메모리 절약**: 거래 데이터가 크게 늘어나도 파일 전체를 한 번에 메모리에 올리지 않고 한 줄씩 읽고 처리해야 합니다.
+3. **코드 관리 편의성**: 입력 처리, 계산 규칙, 파일 저장, 표 출력, 공통 예외 처리가 한 파일에 뒤섞이지 않도록 역할별로 나누어야 합니다.
 4. **외부 의존성 없는 구현**: 별도 패키지 설치 없이 Python 표준 라이브러리만으로 입력 파싱, CSV 처리, 정렬, 한글 표 정렬, ZIP 백업까지 구현해야 합니다.
 
 ### 2-3. 구현한 핵심 기능
@@ -133,7 +133,7 @@ python -m unittest discover -s tests -v
 
 아래 7개 핵심 개념은 설계 순서와 중요도에 따라 정리했습니다.
 
-### 개념 1. 계층형 모듈 분리 (Layered Modularization)
+### 개념 1. 역할별로 파일 나누기 (모듈 분리)
 
 1. **개념 이름**: 계층형 모듈 분리
 2. **정확한 정의**: 프로그램의 기능을 역할별로 서로 다른 Python 파일(모듈)에 나누어 배치하고, 각 모듈이 정해진 책임만 수행하도록 구성하는 설계 방식입니다.
@@ -148,27 +148,27 @@ python -m unittest discover -s tests -v
    - **모듈 의존 방향**: `__main__.py` → `decorators.py` / `service.py` / `formatter.py` → `models.py` / `storage.py` (하위 모듈 `models.py`와 `storage.py`는 상위 `service.py`나 `__main__.py`를 import하지 않는 단방향 구조)
 5. **반드시 기억해야 할 핵심 내용**: `storage.py`는 CLI 출력 형식(`print`)을 모르고, `formatter.py`는 파일 저장 방식을 모릅니다. 각 모듈의 책임을 겹치지 않게 유지해야 기능 추가 시 변경 범위를 최소화할 수 있습니다.
 
-#### 클래스별 책임과 경계 기준
+#### 클래스마다 맡은 일과 하지 않는 일 비교
 
-| 클래스 | 위치 | 핵심 책임 | 소유 상태 / 의존 대상 | 하지 않는 일 (책임 경계 기준) |
+| 클래스 | 위치 | 핵심 책임 | 다루는 데이터 / 사용하는 모듈 | 하지 않는 일 (책임 경계 기준) |
 | --- | --- | --- | --- | --- |
-| `Transaction` | `models.py` | 거래 1건의 스키마와 불변식 검증(`create`)·직렬화(`row`) | 거래 필드 7종 / 표준 라이브러리만 의존 | 파일 읽기·쓰기, 목록 정렬, 터미널 출력 |
-| `RecurringRule` | `models.py` | 반복 규칙 1건의 검증(`day` 1~31, `applied_months`)·직렬화 | 반복 규칙 필드 8종 / 표준 라이브러리만 의존 | 특정 월 거래 생성 실행, 파일 저장 |
-| `ImportResult` | `models.py` | CSV 가져오기 결과(`imported`, `skipped`, `errors`) 전달 | 집계 수치 및 오류 메시지 목록 | CSV 파싱, 출력 포맷팅 |
-| `Repository` | `storage.py` | JSONL 4개 파일의 초기화, 줄 단위 `yield` 읽기, 임시 파일 원자적 쓰기 | 데이터 디렉터리 `Path` / `json`, `tempfile`, `os` | 도메인 검증(날짜·예산·카테고리 참조), 정렬, CLI 입출력 |
-| `Service` | `service.py` | CRUD, 카테고리 참조 보호, 필터·정렬, 요약, CSV 부분 성공 가져오기, 반복 적용, ZIP 백업 | `Repository` 인스턴스 / `models`, `storage`, `formatter`, `decorators` | `argparse` 인자 파싱, `input()` 대화형 입력, 프로세스 종료 코드 결정 |
-| `ArgumentParser` | `__main__.py` | 명령행 옵션 파싱 및 문법 오류 시 종료 코드 `2`와 힌트 출력 | `argparse.ArgumentParser` 상속 | 데이터 검증 로직, 파일 입출력 |
+| `Transaction` | `models.py` | 거래 1건의 필드 구조와 값 규칙 검사(`create`)·딕셔너리 변환(`row`) | 거래 필드 7종 / 표준 라이브러리만 의존 | 파일 읽기·쓰기, 목록 정렬, 터미널 출력 |
+| `RecurringRule` | `models.py` | 반복 규칙 1건의 값 검사(`day` 1~31, `applied_months`)·딕셔너리 변환 | 반복 규칙 필드 8종 / 표준 라이브러리만 의존 | 특정 월 거래 생성 실행, 파일 저장 |
+| `ImportResult` | `models.py` | CSV 가져오기 결과(`imported`, `skipped`, `errors`) 전달 | 성공·건너뛴 건수 및 오류 메시지 목록 | CSV 읽기, 화면 출력 |
+| `Repository` | `storage.py` | JSONL 4개 파일 생성, 줄 단위 `yield` 읽기, 임시 파일 교체 쓰기 | 데이터 폴더 `Path` / `json`, `tempfile`, `os` | 날짜·예산·카테고리 검사, 정렬, 터미널 입출력 |
+| `Service` | `service.py` | CRUD, 카테고리 삭제 차단, 필터·정렬, 요약, CSV 부분 성공 가져오기, 반복 적용, ZIP 백업 | `Repository` 인스턴스 / `models`, `storage`, `formatter`, `decorators` | `argparse` 옵션 읽기, `input()` 입력 받기, 종료 코드 결정 |
+| `ArgumentParser` | `__main__.py` | 터미널 옵션 해석 및 문법 오류 시 종료 코드 `2`와 힌트 출력 | `argparse.ArgumentParser` 상속 | 데이터 검증 로직, 파일 읽기·쓰기 |
 
-### 개념 2. 데이터클래스(`dataclass`)와 타입 힌트(Type Hints)
+### 개념 2. 데이터 묶음(`dataclass`)과 자료형 표시(타입 힌트)
 
 1. **개념 이름**: 데이터클래스(`dataclass`)와 타입 힌트
 2. **정확한 정의**: `@dataclass`는 데이터를 보관하는 클래스에서 `__init__`, `__repr__`, 비교 메서드를 자동으로 생성하는 표준 라이브러리 기능입니다. 타입 힌트는 변수, 함수 매개변수, 반환값의 자료형을 코드에 명시하는 문법입니다.
 3. **학습해야 하는 이유**: 딕셔너리(`dict`)만 주고받으면 필드 이름 오타나 잘못된 자료형을 실행 전까지 발견하기 어렵습니다. 데이터클래스와 타입 힌트를 함께 사용하면 계층 간 입출력 계약이 명확해집니다.
 4. **실제 과제에서 적용된 부분**: `models.py`에서 `Transaction`, `RecurringRule`, `ImportResult`를 `@dataclass`로 정의하고 `create()` 클래스 메서드로 검증된 인스턴스만 생성하도록 제한했습니다. 모든 모듈의 함수와 메서드에 `Path`, `Iterator[Transaction]`, `Mapping[str, Any]`, `ParamSpec`, `TypeVar`, `tuple[int, int]` 등의 타입 힌트를 적용했습니다.
 5. **반드시 기억해야 할 핵심 내용**: Python의 타입 힌트는 실행 시점에 강제로 타입을 검사하지 않습니다. 따라서 외부 입력(터미널, CSV, JSONL)은 `valid_date()`, `positive()` 같은 런타임 검증 함수로 반드시 다시 검증해야 합니다.
-   - **정적 타입 검사 도구 연계 흐름**: 개발 환경에 `mypy` 또는 `pyright`를 설치한 경우 `mypy budget_app` 또는 `pyright budget_app` 명령으로 함수 시그니처 불일치, `None` 역참조, 반환 타입 오류를 실행 전에 검사할 수 있습니다. (이 프로젝트는 표준 라이브러리 전용 제약으로 런타임 의존성에 정적 검사기를 포함하지 않았습니다.)
+   - **정적 타입 검사 도구 연계 흐름**: 개발 환경에 `mypy` 또는 `pyright`를 설치한 경우 `mypy budget_app` 또는 `pyright budget_app` 명령으로 함수 입력·반환 자료형 불일치나 `None` 처리 누락 오류를 실행 전에 검사할 수 있습니다. (이 프로젝트는 표준 라이브러리 전용 제약으로 런타임 의존성에 정적 검사기를 포함하지 않았습니다.)
 
-### 개념 3. JSONL 영구 저장과 원자적 파일 교체 (Atomic Replacement)
+### 개념 3. 한 줄씩 저장하는 JSONL과 안전한 파일 교체 (원자적 교체)
 
 1. **개념 이름**: JSONL 형식과 원자적 파일 교체
 2. **정확한 정의**: JSONL(JSON Lines)은 한 줄에 하나의 완성된 JSON 객체를 기록하고 줄바꿈(`\n`)으로 레코드를 구분하는 텍스트 형식입니다. 원자적 파일 교체는 원본 파일을 직접 덮어쓰지 않고, 같은 디렉터리의 임시 파일에 전체 내용을 완성해 디스크에 동기화(`os.fsync`)한 뒤 `os.replace()`로 파일 이름을 한 번에 바꾸는 기법입니다.
@@ -176,7 +176,7 @@ python -m unittest discover -s tests -v
 4. **실제 과제에서 적용된 부분**: `storage.py`의 `Repository`가 `transactions.jsonl`, `categories.jsonl`, `budgets.jsonl`, `recurring.jsonl` 4개 파일을 관리합니다. `Repository.write()`, `__main__.py`의 `export`, `service.py`의 `backup()` 모두 `tempfile.NamedTemporaryFile(dir=..., delete=False)` → `flush()` → `os.fsync()` → `os.replace()` → `finally` 임시 파일 정리 절차를 사용합니다.
 5. **반드시 기억해야 할 핵심 내용**: 임시 파일은 반드시 대상 파일과 **같은 디렉터리**에 생성해야 같은 파일 시스템 안에서 `os.replace()`가 원자적으로 동작합니다. 실패 시 `finally` 블록에서 `unlink(missing_ok=True)`로 잔여 임시 파일을 정리합니다.
 
-#### 저장 포맷 비교: 내부 저장용 JSONL vs 외부 교환용 CSV
+#### 저장 형식 비교: 프로그램 내부 저장용 JSONL vs 외부 공유용 CSV
 
 | 비교 기준 | 내부 영구 저장용 JSONL (`.jsonl`) | 외부 교환용 CSV (`.csv`) |
 | --- | --- | --- |
@@ -187,7 +187,7 @@ python -m unittest discover -s tests -v
 | 외부 도구 호환성 | 프로그램 내부 저장에 적합(스프레드시트 직접 열기 불가) | Excel, Google Sheets 등 외부 프로그램과 데이터 교환에 적합 |
 | **본 프로젝트 역할** | **`transactions`·`categories`·`budgets`·`recurring` 영구 저장** | **`import` / `export` 외부 데이터 일괄 반입·반출** |
 
-### 개념 4. 제너레이터(`yield`) 스트리밍과 제한 메모리 정렬
+### 개념 4. 파일을 한 줄씩 읽는 제너레이터(`yield`)와 메모리 절약 정렬
 
 1. **개념 이름**: 제너레이터 스트리밍 및 외부(디스크) 정렬
 2. **정확한 정의**: 제너레이터(Generator)는 함수 안에서 `return` 대신 `yield`를 사용해 값을 한 번에 하나씩 지연 생성하는 이터레이터입니다. 제한 메모리 정렬은 전체 데이터를 메모리에 올려 정렬하지 않고, 상위 `N`개만 유지하는 힙(`heapq.nlargest`)이나 임시 디스크 저장소(SQLite)를 이용해 정렬하는 방식입니다.
@@ -200,7 +200,7 @@ python -m unittest discover -s tests -v
 5. **반드시 기억해야 할 핵심 내용**: `list`처럼 개수가 제한된 조회는 `heapq.nlargest`가 `O(limit)` 메모리로 효율적이며, `search`·`export`처럼 결과 건수 상한이 없는 정렬은 임시 SQLite 파일 정렬로 Python 힙 메모리 증가를 억제합니다.
    - **정량 비교 요약 (10만 건, 13.29 MB 실측)**: `list` 전체 로드+정렬은 피크 메모리 `53.44 MB`를 사용하지만, `yield` + `heapq.nlargest(20)`은 `40.0 KB`(99.93% 절감), 임시 SQLite 전체 정렬 스트리밍은 `217.9 KB`(99.60% 절감)로 Python 메모리 사용량을 제한합니다.
 
-#### 대용량(100,000건) 병목 위치 및 실측 메모리·시간 비교
+#### 거래 10만 건일 때 느려지는 지점과 메모리·시간 실측 비교
 
 `transactions.jsonl` 100,000건(파일 크기 `13.29 MB`)을 생성해 Python `tracemalloc`과 `time.perf_counter()`로 직접 측정한 결과입니다.
 
@@ -210,9 +210,9 @@ python -m unittest discover -s tests -v
 | `yield` + `heapq.nlargest(20)` (`Service.latest(20)`) | JSONL 순차 파싱 CPU (메모리는 상위 20건 힙만 유지) | `40.0 KB` (`40,937 B`) | `3,715.7 ms` | **99.93% 절감** |
 | `yield` + 임시 SQLite 정렬 (`Service.sorted_filtered_with_widths()`, 10만 건 전량 순회) | 임시 SQLite 디스크 쓰기·정렬 I/O | `217.9 KB` (`223,174 B`) | `28,219.0 ms` | **99.60% 절감** |
 
-제한된 상위 목록(`list -limit N`)에서는 `heapq.nlargest`가 메모리와 속도 모두 유리하며, 무제한 전체 검색(`search`)·내보내기(`export`)에서는 디스크 I/O 시간을 트레이드오프로 감수하는 대신 Python 메모리가 데이터 크기에 비례해 폭증하지 않도록 방지합니다.
+제한된 상위 목록(`list -limit N`)에서는 `heapq.nlargest`가 메모리와 속도 모두 유리하며, 무제한 전체 검색(`search`)·내보내기(`export`)에서는 디스크에 쓰고 정렬하는 시간이 더 걸리는 대신 Python 메모리가 데이터 크기에 비례해 폭증하지 않도록 막아줍니다.
 
-### 개념 5. 데코레이터(Decorator)를 이용한 공통 관심사 분리
+### 개념 5. 반복되는 공통 기능을 따로 빼는 데코레이터(Decorator)
 
 1. **개념 이름**: 데코레이터(Decorator)
 2. **정확한 정의**: 기존 함수를 인자로 받아 기능을 덧붙인 새 함수를 반환하는 고차 함수 문법(`@decorator`)입니다. `functools.wraps`를 함께 사용해 원본 함수의 이름과 메타데이터를 유지합니다.
@@ -222,7 +222,7 @@ python -m unittest discover -s tests -v
    - `@timed`: CLI 진입점 `main()`뿐 아니라 파일 I/O 비중이 큰 서비스 메서드 `Service.import_csv()`와 `Service.backup()`에도 함께 재사용 적용했습니다. `BUDGET_TIMING=1` 설정 시 `[시간] <함수명>: <ms>` 형식으로 `stderr`에 구간별 소요 시간을 기록합니다.
 5. **반드시 기억해야 할 핵심 내용**: 여러 데코레이터를 겹쳐 적용할 때 바깥쪽 데코레이터(`@errors`)가 안쪽 데코레이터(`@timed`)와 `main()` 실행 전체를 감싸므로, 예외가 발생해도 일관된 오류 출력과 종료 코드가 보장됩니다. 또한 데코레이터를 독립 모듈(`decorators.py`)로 분리해 CLI 계층과 서비스 계층 모두에서 재사용할 수 있습니다.
 
-### 개념 6. 명령행 인자 파싱(`argparse`)과 종료 코드
+### 개념 6. 터미널 명령 옵션 읽기(`argparse`)와 종료 코드
 
 1. **개념 이름**: 서브커맨드 기반 CLI 파싱 및 종료 코드
 2. **정확한 정의**: `argparse`는 터미널에서 전달된 명령어와 옵션(`-month`, `-limit` 등)을 해석해 자료형 변환과 필수값 검증을 수행하는 표준 라이브러리입니다. 종료 코드(Exit Code)는 프로그램이 운영체제에 반환하는 정수 상태값으로, `0`은 성공, `0`이 아닌 값은 오류를 의미합니다.
@@ -230,7 +230,7 @@ python -m unittest discover -s tests -v
 4. **실제 과제에서 적용된 부분**: `__main__.py`에서 `argparse.ArgumentParser`를 상속한 `ArgumentParser` 클래스를 정의해 `error()` 메서드를 재정의했습니다. 인자 오류 시 종료 코드 `2`와 함께 `[오류] ... / [힌트] -help로 사용법을 확인하세요.`를 출력합니다. `allow_abbrev=False`로 옵션 축약 오인식을 방지했고, `-data-dir`를 상위 파서와 각 서브커맨드에 모두 등록해 옵션 위치 제약을 없앴습니다.
 5. **반드시 기억해야 할 핵심 내용**: 표준 출력(`stdout`)에는 정상 결과 데이터를 출력하고, 오류 메시지나 시간 로그는 표준 오류(`stderr`)로 분리해야 파이프라인이나 테스트에서 결과를 정확히 파싱할 수 있습니다.
 
-### 개념 7. 동아시아 문자 폭 계산(`unicodedata.east_asian_width`) 기반 표 정렬
+### 개념 7. 한글과 영문 너비를 맞춰 표 정렬하기 (`east_asian_width`)
 
 1. **개념 이름**: 표시 폭(Display Width) 계산을 이용한 콘솔 표 정렬
 2. **정확한 정의**: 터미널 고정폭 글꼴에서 한글·한자 등 전각 문자(`F`, `W`)는 2칸, 영문·숫자·기호는 1칸을 차지합니다. `unicodedata.east_asian_width()`는 각 문자의 동아시아 폭 분류를 반환하는 표준 라이브러리 함수입니다.
@@ -344,14 +344,14 @@ codyssey-B2-1/
 | 3 | 출력 포맷 테이블 정렬 | 완료 (`[x]`) | `budget_app/formatter.py` | 외부 라이브러리 없이 `unicodedata.east_asian_width()`로 한글(2칸)·영문/숫자(1칸) 폭을 계산해 `list`, `search`, `summary`, `budget list`, `recurring list` 표 열 정렬 |
 | 4 | 저장 원자성 강화 | 완료 (`[x]`) | `budget_app/storage.py`, `budget_app/service.py`, `budget_app/__main__.py` | `update`/`delete`를 포함한 모든 JSONL 쓰기·CSV 내보내기·ZIP 백업에 같은 디렉터리 임시 파일 생성 → `flush()` → `os.fsync()` → `os.replace()` 적용 (실패 시 원본 바이트 단위 보존) |
 
-### 6-3. 고정된 동작 정책
+### 6-3. 프로그램 동작 규칙
 
 - **빈 카테고리 정책 (안 B)**: 초기 실행 시 카테고리가 비어 있으면 `add`와 `recurring add`를 프롬프트 입력 전에 즉시 차단하고 `category add`를 먼저 실행하도록 안내합니다.
 - **거래 수정 방식 (안 A 고정)**: `update`는 `-id`와 수정할 필드 옵션을 받는 옵션 방식으로 고정했습니다.
 - **정렬 기준**: `list`, `search`, `export`는 날짜(`YYYY-MM-DD`) 내림차순으로 정렬하며, 같은 날짜는 나중에 저장된 거래를 먼저 출력합니다.
 - **동시성 범위**: 단일 사용자 콘솔 실행을 기준으로 하며, 다중 프로세스 동시 쓰기 잠금(`flock`)과 전원 장애 시 디렉터리 메타데이터 동기화는 범위에서 제외했습니다.
 
-#### 카테고리 삭제 차단 사유 요약
+#### 카테고리를 삭제할 수 없는 경우
 
 | 차단 조건 | 출력 오류 메시지 (`stderr`) | 종료 코드 |
 | --- | --- | ---: |
@@ -359,14 +359,14 @@ codyssey-B2-1/
 | `transactions.jsonl` 거래에서 참조 중 | `[오류] 거래에서 사용하는 카테고리입니다` | `1` |
 | `recurring.jsonl` 반복 내역에서 참조 중 | `[오류] 반복 내역에서 사용하는 카테고리입니다` | `1` |
 
-#### `update` / `delete` 안전성 갱신 절차
+#### 거래 수정(`update`)·삭제(`delete`) 시 기존 데이터를 지키는 순서
 
 1. `Service.change(id, changes)`가 `Repository.read('transactions')`로 기존 거래를 한 줄씩 스트리밍 읽기 시작합니다.
 2. 각 행을 임시 파일에 기록하면서 대상 `id`를 만나면 `update`는 `{**row, **changes}`를 `Transaction.create()`로 재검증해 기록하고, `delete`는 해당 행을 건너뜁니다.
 3. 끝까지 순회했는데 대상 `id`가 없거나 수정 값이 유효하지 않으면 즉시 `ValueError`를 발생시켜 `finally` 블록에서 임시 파일만 삭제하고 기존 `transactions.jsonl`을 1바이트도 변경하지 않습니다.
 4. 모든 행 처리가 성공하면 임시 파일에 `flush()`와 `os.fsync()`를 수행한 뒤 `os.replace(temporary, target)`로 교체합니다.
 
-### 6-4. import / export CSV 스키마
+### 6-4. CSV 가져오기·내보내기 파일 형식 (스키마)
 
 - 인코딩: UTF-8 (`import` 시 UTF-8 BOM 허용), 헤더 포함
 - 열 순서: `date,type,category,amount,memo,tags`
@@ -399,7 +399,7 @@ date,type,category,amount,memo,tags
 ```
 
   - 기본 `import -from mixed.csv`: 정상 2건만 원자적으로 반영하고 `[완료] imported=2, skipped=2`와 `[건너뛴 행 목록]`(3행·4행 원인)을 함께 출력합니다.
-  - 엄격 모드 `import -from mixed.csv -strict`: 첫 오류(3행)에서 즉시 롤백하고 기존 `transactions.jsonl`을 바이트 단위로 보존하며 종료 코드 `1`을 반환합니다.
+  - 엄격 모드 `import -from mixed.csv -strict`: 첫 오류(3행)에서 즉시 전체 취소(롤백)하고 기존 `transactions.jsonl`을 1바이트도 바꾸지 않은 채 종료 코드 `1`을 반환합니다.
 
 ---
 
@@ -439,7 +439,7 @@ flowchart TD
 
 ### 7-3. 핵심 코드별 역할과 작동 원리
 
-#### (1) 데이터 모델과 입력 검증 — `budget_app/models.py`
+#### (1) 거래 데이터 구조와 입력값 검사 — `budget_app/models.py`
 
 - **역할**: 외부에서 들어온 원시 문자열을 정규화(`strip`)하고 날짜·월·양수 금액·반복 일자·카테고리 존재 여부를 검증한 뒤 `Transaction` 또는 `RecurringRule` 객체를 생성합니다.
 - **입력 / 출력**: `fields: Mapping[str, Any]`, `categories: set[str]` → 검증된 `Transaction` 인스턴스 (오류 시 `ValueError`).
@@ -471,7 +471,7 @@ class Transaction:
         )
 ```
 
-#### (2) 제너레이터 스트리밍 읽기와 원자적 쓰기 — `budget_app/storage.py`
+#### (2) 파일을 한 줄씩 읽고 안전하게 덮어쓰기 (`yield` · 임시 파일 교체) — `budget_app/storage.py`
 
 - **역할**: `read()`는 JSONL 파일을 한 줄씩 읽어 `yield`하고, 손상된 줄이 있으면 파일명과 줄 번호를 포함한 `ValueError`를 발생시킵니다. `write()`는 임시 파일에 전체 행을 기록하고 `fsync()` 후 `os.replace()`로 교체합니다.
 - **핵심 동작**: `save_transaction`, `change`, `import_csv`는 `rows()` 제너레이터를 `write()`에 전달하므로, 검증 중 예외가 발생하면 `os.replace()`에 도달하지 못하고 `finally` 블록에서 임시 파일만 제거되어 기존 파일이 그대로 남습니다.
@@ -491,7 +491,7 @@ def read(self, name: str) -> Iterator[dict[str, Any]]:
                 raise ValueError(f'{name}.jsonl {number}행이 손상되었습니다: {exc}') from exc
 ```
 
-#### (3) 제한 메모리 목록과 임시 SQLite 디스크 정렬 — `budget_app/service.py`
+#### (3) 메모리를 아끼며 최신순 목록·검색 정렬하기 (`heapq` · 임시 SQLite) — `budget_app/service.py`
 
 - **`latest(limit)`**: `self.transactions()` 제너레이터를 순회하면서 `heapq.nlargest(limit, ...)`로 `(tx.date, index, tx)` 기준 상위 `limit`건만 유지합니다. `index`가 유일하므로 같은 날짜에서 나중에 저장된 거래가 먼저 선택됩니다.
 - **`sorted_filtered_with_widths(**filters)`**: 필터를 통과한 거래를 임시 SQLite DB에 한 건씩 삽입하면서 각 열의 최대 표시 폭(`widths`)을 계산하고, `ORDER BY day DESC, seq DESC` 결과를 제너레이터로 한 건씩 `yield`합니다. 순회가 끝나거나 예외가 나면 `finally`에서 DB 연결을 닫고 임시 폴더를 정리합니다.
@@ -504,12 +504,12 @@ def latest(self, limit: int) -> list[Transaction]:
     ]
 ```
 
-#### (4) 반복 내역 말일 보정 및 중복 적용 방지 — `budget_app/service.py`
+#### (4) 반복 내역의 짧은 달 날짜 맞추기와 중복 생성 막기 — `budget_app/service.py`
 
 - **역할**: `apply_recurring(month)`는 `calendar.monthrange(year, month_num)[1]`로 해당 월의 마지막 날짜를 구해 `min(rule.day, last_day)`로 날짜를 보정합니다. 예컨대 `day=31` 규칙을 윤년 `2024-02`에 적용하면 `2024-02-29`로 생성됩니다.
 - **중복 방지**: 이미 적용된 월은 `rule.applied_months`에 기록하여 같은 월에 `recurring apply`를 다시 실행해도 중복 거래를 만들지 않고 `skipped`로 집계합니다.
 
-#### (5) 한글/영문 폭 보정 테이블 포맷터 — `budget_app/formatter.py`
+#### (5) 한글·영문 글자 너비를 맞춰 표 그리기 — `budget_app/formatter.py`
 
 - **역할**: `display_width()`가 전각 문자(`F`, `W`)는 2칸, 반각 문자는 1칸으로 폭을 계산하고, `pad_cell()`이 좌측 또는 우측(금액·순위·일자) 정렬 공백을 채웁니다.
 
@@ -521,12 +521,12 @@ def display_width(text: str) -> int:
     return width
 ```
 
-#### (6) 공통 관심사 데코레이터 — `budget_app/decorators.py`
+#### (6) 오류 처리와 시간 측정을 공통으로 적용하는 데코레이터 — `budget_app/decorators.py`
 
 - **`@errors`**: `HANDLED_ERRORS`(`ValueError, OSError, EOFError, KeyboardInterrupt, KeyError, TypeError, csv.Error`)를 한 곳에서 잡아 스택트레이스를 억제하고 `[오류] <원인>\n[힌트] <안내>` 형식으로 `stderr` 출력 후 종료 코드 `1`을 반환합니다.
 - **`@timed`**: `main()`뿐 아니라 `Service.import_csv()`, `Service.backup()`에도 공통 훅으로 재사용 적용했습니다. `BUDGET_TIMING=1`일 때만 `time.perf_counter()`로 구간별 소요 시간(`[시간] <함수명>: <ms>`)을 `stderr`에 출력합니다.
 
-#### (7) CSV 부분 성공 및 엄격 롤백 — `budget_app/service.py`
+#### (7) CSV 오류 행 건너뛰기(부분 성공)와 전체 취소(`-strict`) — `budget_app/service.py`
 
 - **`import_csv(source, strict=False) -> ImportResult`**: 필수 헤더가 없으면 즉시 `ValueError`로 중단합니다. 데이터 행은 순차 검증하여 기본 모드에서는 유효 행을 원자적 저장하고 오류 행은 `skipped` 집계와 `errors` 목록에 행 번호별로 누적해 `ImportResult(imported, skipped, errors)`로 반환합니다. `strict=True`(`-strict`)면 첫 오류 행에서 예외를 발생시켜 전체 롤백합니다.
 
@@ -536,7 +536,7 @@ def display_width(text: str) -> int:
 
 아래 출력은 임시 저장 폴더에서 `budget_app`을 순서대로 실행하여 확인한 실제 결과입니다(실행 경로 중 임시 디렉터리 경로만 `<data-dir>`로 표시했습니다).
 
-### 8-1. 프로그램 재실행 전후 데이터 유지 검증 (영속성 확인)
+### 8-1. 프로그램을 껐다 다시 켜도 데이터가 남아 있는지 확인
 
 서로 다른 CLI 프로세스로 실행해 프로세스 종료 후에도 JSONL 파일에서 데이터가 그대로 복원되는지 확인한 실제 출력입니다. (`tests/test_cli.py`의 `test_persistence_across_restart`에서도 자동 검증합니다.)
 
@@ -581,7 +581,7 @@ $ python -m budget_app category remove food
 (종료 코드: 1)
 ```
 
-### 8-2. 빈 카테고리 차단 및 카테고리·거래 등록
+### 8-2. 카테고리가 없을 때 입력 막기 및 카테고리·거래 등록
 
 ```text
 $ python -m budget_app add
@@ -647,7 +647,7 @@ RANK | CATEGORY |   AMOUNT
    1 | food     | 18,000원
 ```
 
-### 8-4. CSV 부분 성공·엄격 롤백, 반복 내역, 백업, 데코레이터 훅 및 종료 코드
+### 8-4. CSV 가져오기(부분 성공·전체 취소), 반복 내역, 백업, 시간 측정 및 종료 코드
 
 ```text
 # 1) 정상 CSV 내보내기 및 가져오기
